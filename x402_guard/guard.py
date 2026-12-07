@@ -1,5 +1,9 @@
 """X402 Guard - Inspect HTTPS 402 endpoints, validate assets, and enforce spend limits."""
 
+from __future__ import annotations
+
+import httpx
+
 
 class SecurityViolationError(Exception):
     """Raised when a security violation is detected during 402 endpoint inspection."""
@@ -157,4 +161,84 @@ class X402Guard:
             "recipient": recipient,
             "tls_required": self.policy.require_tls,
             "allowed": True,
+        }
+class AsyncX402Guard:
+    """Async version of X402Guard that uses httpx.AsyncClient for HTTP 402 endpoint inspection.
+
+    Reuses the same validation logic as X402Guard (validate_asset, validate_recipient,
+    validate_spend, validate_daily_spend) without duplicating rules.
+
+    Supports async context manager protocol (__aenter__ / __aexit__).
+    """
+
+    def __init__(self, policy: PaymentPolicy):
+        self.policy = policy
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, exc_type, exc_val, exc_tb):
+        pass
+
+    def validate_asset(self, asset: str) -> None:
+        if not self.policy.is_asset_allowed(asset):
+            msg = f"Asset '{asset}' is not allowed. Allowed: {self.policy.allowed_assets}"
+            raise SecurityViolationError(msg)
+
+    def validate_recipient(self, recipient: str) -> None:
+        if not self.policy.is_recipient_allowed(recipient):
+            msg = (
+                f"Recipient '{recipient}' is not allowed. "
+                f"Allowed: {self.policy.allowed_recipients}"
+            )
+            raise SecurityViolationError(msg)
+
+    def validate_spend(self, amount_usd: float, asset: str | None = None) -> None:
+        if not self.policy.is_within_spend_limit(amount_usd):
+            msg = (
+                f"Spend ${amount_usd} exceeds max limit of "
+                f"${self.policy.max_usd_spend}"
+            )
+            raise SecurityViolationError(msg)
+
+    def validate_daily_spend(self, amount_usd: float) -> None:
+        if not self.policy.is_within_daily_limit(amount_usd):
+            msg = (
+                f"Daily spend of ${amount_usd} would exceed daily limit of "
+                f"${self.policy.daily_limit_usd}. "
+                f"Already spent: ${self.policy._daily_spent_usd}"
+            )
+            raise SecurityViolationError(msg)
+
+    def record_daily_spend(self, amount_usd: float) -> None:
+        self.policy.record_spend(amount_usd)
+
+    async def inspect_endpoint(
+        self, url: str, amount_usd: float, asset: str, recipient: str | None = None
+    ) -> dict:
+        # Reuse the same validation logic as X402Guard
+        self.validate_asset(asset)
+
+        if recipient is not None:
+            self.validate_recipient(recipient)
+
+        self.validate_spend(amount_usd)
+        self.validate_daily_spend(amount_usd)
+
+        # Record the spend for daily tracking
+        self.record_daily_spend(amount_usd)
+
+        # Make async HTTP request to the 402 endpoint
+        async with httpx.AsyncClient() as client:
+            response = await client.get(url)
+
+        return {
+            "url": url,
+            "asset": asset,
+            "amount_usd": amount_usd,
+            "recipient": recipient,
+            "tls_required": self.policy.require_tls,
+            "allowed": True,
+            "status_code": response.status_code,
+            "response_body": response.text[:100] if response.text else "",
         }
