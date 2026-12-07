@@ -1,0 +1,16 @@
+[build-system]
+requires = ["setuptools>=61.0"]
+build-backend = "setuptools.backends._legacy:_Backend"
+
+[project]
+name = "x402-guard"
+version = "0.1.0"
+description = "X402 guard Python package"
+requires-python = ">=3.8"
+license = {text = "MIT"}
+
+[project.dependencies]
+httpx = "^0.24.0"
+
+[project.urls]
+Homepage = "https://github.com/x402/x402-guard"
