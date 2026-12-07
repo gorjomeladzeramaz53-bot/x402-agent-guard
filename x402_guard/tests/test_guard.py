@@ -104,3 +104,69 @@ def test_validate_spend_raises():
         assert False, "Expected SecurityViolationError"
     except SecurityViolationError:
         pass
+
+
+def test_allowed_recipients_default_none():
+    """Default policy should allow any recipient (None allowed_recipients)."""
+    policy = PaymentPolicy()
+    guard = X402Guard(policy)
+    result = guard.inspect_endpoint(
+        "https://example.com/402", 10.0, "USDC", "So11111111111111111111111111111111"
+    )
+    assert result["allowed"] is True
+
+
+def test_allowed_recipients_explicit():
+    """Policy with explicit allowed_recipients should only allow those."""
+    policy = PaymentPolicy(
+        allowed_assets=["USDC", "USDT"],
+        allowed_recipients=["So11111111111111111111111111111111", "Aa22222222222222222222222222222222"]
+    )
+    guard = X402Guard(policy)
+    # Allowed recipient should pass
+    result = guard.inspect_endpoint(
+        "https://example.com/402", 10.0, "USDC", "So11111111111111111111111111111111"
+    )
+    assert result["allowed"] is True
+    # Disallowed recipient should raise
+    try:
+        guard.inspect_endpoint(
+            "https://example.com/402", 10.0, "USDC", "Bb33333333333333333333333333333333"
+        )
+        assert False, "Expected SecurityViolationError"
+    except SecurityViolationError:
+        pass
+
+
+def test_daily_limit_within_bounds():
+    """Daily spend within limit should pass."""
+    policy = PaymentPolicy(max_usd_spend=None, daily_limit_usd=100.0)
+    guard = X402Guard(policy)
+    # First spend within limit
+    result = guard.inspect_endpoint("https://example.com/402", 50.0, "USDC", "So11111111111111111111111111111111")
+    assert result["allowed"] is True
+    # Second spend should still be within daily limit
+    result = guard.inspect_endpoint("https://example.com/402", 30.0, "USDT", "So11111111111111111111111111111111")
+    assert result["allowed"] is True
+
+
+def test_daily_limit_exceeds():
+    """Daily spend exceeding limit should raise SecurityViolationError."""
+    policy = PaymentPolicy(max_usd_spend=None, daily_limit_usd=100.0)
+    guard = X402Guard(policy)
+    # First spend
+    guard.inspect_endpoint("https://example.com/402", 60.0, "USDC", "So11111111111111111111111111111111")
+    # Second spend would exceed daily limit
+    try:
+        guard.inspect_endpoint("https://example.com/402", 50.0, "USDT", "So11111111111111111111111111111111")
+        assert False, "Expected SecurityViolationError"
+    except SecurityViolationError:
+        pass
+
+
+def test_daily_limit_none():
+    """Policy with no daily limit should allow any amount."""
+    policy = PaymentPolicy(max_usd_spend=None, daily_limit_usd=None)
+    guard = X402Guard(policy)
+    result = guard.inspect_endpoint("https://example.com/402", 999.0, "USDC", "So11111111111111111111111111111111")
+    assert result["allowed"] is True
